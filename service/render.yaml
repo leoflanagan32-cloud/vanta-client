@@ -1,0 +1,15 @@
+# Render blueprint: the Vanta online service (friends, chat, online status, tab badge) on
+# Render's free web tier. Free instances have no lasting disk, so friend lists and chats live
+# in a Postgres database (e.g. Neon's free tier): set DATABASE_URL in the Render dashboard.
+services:
+  - type: web
+    name: vanta-online
+    runtime: node
+    plan: free
+    rootDir: service
+    buildCommand: npm install --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false

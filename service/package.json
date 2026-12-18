@@ -1,0 +1,16 @@
+{
+  "name": "vanta-online-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Friends, chat, online status and the tab-list badge for Vanta Client.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
