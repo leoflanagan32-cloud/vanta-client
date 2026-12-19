@@ -81,6 +81,15 @@ const status = new Map()
 const beats = new Map()
 const BEAT_MS = 90000
 
+/** join code -> host; WebRTC sessions (sid -> the two players). In memory: a restart just means hosting again. */
+const p2pHosts = new Map()
+const p2pSessions = new Map()
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+setInterval(() => {
+  const old = Date.now() - 6 * 3600e3
+  for (const [k, v] of p2pSessions) if (v.at < old) p2pSessions.delete(k)
+}, 600e3).unref()
+
 const online = (uuid) => (streams.get(uuid)?.size ?? 0) > 0 || Date.now() - (beats.get(uuid) ?? 0) < BEAT_MS
 
 function send(uuid, event, data) {
@@ -218,6 +227,52 @@ const challenges = new Map()
 
 const routes = {
   'GET /health': async () => ({ ok: true }),
+  // ---- peer-to-peer hosting: a join code points at a Vanta player hosting a server on their PC.
+  // The service only passes the WebRTC handshake between the two Vantas; game traffic goes
+  // directly between the players' PCs.
+  'POST /v1/p2p/host': async (req, b, uuid) => {
+    const name = String(b.name ?? 'Server').slice(0, 48)
+    const version = String(b.version ?? '').slice(0, 24)
+    let code = [...p2pHosts].find(([, h]) => h.uuid === uuid)?.[0]
+    if (!code) {
+      do code = Array.from(randomBytes(6), (x) => CODE_CHARS[x % CODE_CHARS.length]).join('')
+      while (p2pHosts.has(code))
+    }
+    p2pHosts.set(code, { uuid, name, version, at: Date.now() })
+    return { code }
+  },
+  'POST /v1/p2p/unhost': async (req, b, uuid) => {
+    for (const [c, h] of p2pHosts) if (h.uuid === uuid) p2pHosts.delete(c)
+    return { ok: true }
+  },
+  'POST /v1/p2p/lookup': async (req, b, uuid) => {
+    if (limited(`p2plookup:${uuid}`, 20, 60000)) throw Object.assign(new Error('Slow down'), { code: 429 })
+    const h = p2pHosts.get(String(b.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''))
+    if (!h || !online(h.uuid)) throw Object.assign(new Error('No server is using that code right now.'), { code: 404 })
+    return { name: h.name, version: h.version, host: db.users[h.uuid]?.name ?? '' }
+  },
+  'POST /v1/p2p/signal': async (req, b, uuid) => {
+    if (limited(`p2psig:${uuid}`, 120, 60000)) throw Object.assign(new Error('Slow down'), { code: 429 })
+    const sid = String(b.sid ?? '').slice(0, 64)
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(sid)) throw Object.assign(new Error('Bad session'), { code: 400 })
+    const data = b.data
+    if (JSON.stringify(data ?? null).length > 32768) throw Object.assign(new Error('Too big'), { code: 413 })
+    let to
+    if (b.code) {
+      // a joiner opening a session with the host behind a code
+      const h = p2pHosts.get(String(b.code).toUpperCase())
+      if (!h) throw Object.assign(new Error('No server is using that code right now.'), { code: 404 })
+      to = h.uuid
+      p2pSessions.set(sid, { a: uuid, b: to, at: Date.now() })
+    } else {
+      // replies only within a session the other side opened
+      const ss = p2pSessions.get(sid)
+      if (!ss || (ss.a !== uuid && ss.b !== uuid)) throw Object.assign(new Error('Unknown session'), { code: 404 })
+      to = ss.a === uuid ? ss.b : ss.a
+    }
+    send(to, 'p2p', { from: uuid, fromName: db.users[uuid]?.name ?? '', sid, data })
+    return { ok: true }
+  },
   // A hosted Vanta server asks: what address does the internet see, and can it reach my port?
   // Only ever connects back to the caller's own address, one port, a few times a minute.
   'GET /v1/portcheck': async (req) => {
