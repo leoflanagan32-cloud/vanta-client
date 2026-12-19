@@ -248,8 +248,13 @@ function authed(req) {
   return s.uuid
 }
 
+/**
+ * The caller's real address. Render's edge (Cloudflare) sets CF-Connecting-IP itself, so callers
+ * can't fake it; the first X-Forwarded-For entry is whatever the caller sent, so it is never used.
+ */
 function ip(req) {
-  return String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim()
+  const h = req.headers['cf-connecting-ip'] ?? req.headers['true-client-ip']
+  return String((Array.isArray(h) ? h[0] : h) ?? req.socket.remoteAddress ?? '').trim()
 }
 
 function newSession(uuid) {
@@ -267,8 +272,6 @@ const challenges = new Map()
 
 const routes = {
   'GET /health': async () => ({ ok: true }),
-  // shows the caller only their own connection details (to check which proxy header is trustworthy)
-  'GET /v1/whoami': async (req) => ({ xff: req.headers['x-forwarded-for'] ?? null, cf: req.headers['cf-connecting-ip'] ?? null, tci: req.headers['true-client-ip'] ?? null, xri: req.headers['x-real-ip'] ?? null, remote: req.socket.remoteAddress ?? null, used: ip(req) }),
   // ---- peer-to-peer hosting: a join code points at a Vanta player hosting a server on their PC.
   // The service only passes the WebRTC handshake between the two Vantas; game traffic goes
   // directly between the players' PCs.
@@ -522,7 +525,7 @@ function accept(uuid, other) {
   return { status: 'friends' }
 }
 
-const PUBLIC = new Set(['GET /health', 'GET /v1/whoami', 'GET /v1/portcheck', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
+const PUBLIC = new Set(['GET /health', 'GET /v1/portcheck', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
 
 export const server = createServer(async (req, res) => {
   const path = (req.url ?? '/').split('?')[0]
