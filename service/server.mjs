@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { connect } from 'node:net'
 
 const PORT = Number(process.env.PORT || 8787)
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data')
@@ -217,6 +218,23 @@ const challenges = new Map()
 
 const routes = {
   'GET /health': async () => ({ ok: true }),
+  // A hosted Vanta server asks: what address does the internet see, and can it reach my port?
+  // Only ever connects back to the caller's own address, one port, a few times a minute.
+  'GET /v1/portcheck': async (req) => {
+    const addr = ip(req)
+    if (limited(`portcheck:${addr}`, 6, 60000)) throw Object.assign(new Error('Slow down'), { code: 429 })
+    const port = Number(new URL(req.url, 'http://x').searchParams.get('port'))
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Object.assign(new Error('Bad port'), { code: 400 })
+    const v4 = addr.replace(/^::ffff:/, '')
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return { ip: v4, open: null }
+    const open = await new Promise((resolve) => {
+      const sock = connect({ host: v4, port, timeout: 5000 })
+      sock.once('connect', () => { sock.destroy(); resolve(true) })
+      sock.once('timeout', () => { sock.destroy(); resolve(false) })
+      sock.once('error', () => resolve(false))
+    })
+    return { ip: v4, open }
+  },
 
   'POST /v1/auth/challenge': async () => {
     const serverId = randomBytes(16).toString('hex')
@@ -406,7 +424,7 @@ function accept(uuid, other) {
   return { status: 'friends' }
 }
 
-const PUBLIC = new Set(['GET /health', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
+const PUBLIC = new Set(['GET /health', 'GET /v1/portcheck', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
 
 export const server = createServer(async (req, res) => {
   const path = (req.url ?? '/').split('?')[0]
