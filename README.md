@@ -13,6 +13,17 @@
   <img src="images/launcher-home.png" width="820" alt="Vanta Client home screen">
 </p>
 
+## Download
+
+**[⬇ Download Vanta Client for Windows](https://github.com/leoflanagan32-cloud/vanta-client/releases/latest)** (Windows 10/11, 64-bit)
+
+1. Download `VantaClient-Setup-0.1.0.exe` from the latest release and run it.
+2. Windows may say *"Windows protected your PC"* because the installer isn't code-signed yet. Click **More info → Run anyway**.
+3. Open Vanta, click **Add account** and sign in with your Microsoft account (you need to own Minecraft: Java Edition).
+4. Create an instance or import a Modrinth modpack, then press **Play**.
+
+Updating: run the newer installer over the old one. Your accounts, instances and settings are kept.
+
 ## What it is
 
 Vanta Client is a desktop launcher for **Minecraft: Java Edition** (Windows 10/11), plus a small Fabric mod that adds an in-game menu and HUD editor. It is a personal, non-commercial project used by its developer and a few friends.
@@ -26,13 +37,21 @@ It is not affiliated with or endorsed by Mojang Studios or Microsoft.
 - **In-game client** (Fabric 1.21.11 and 26.3): Right Shift opens the Vanta menu and a drag-and-drop HUD editor with 21 modules (FPS, coordinates, keystrokes, armour and more).
 - **Screenshots**: a gallery for every instance.
 - **Skins**: a 3D preview, saved skin presets, and applying a skin to your own account through Mojang's skin API.
-- **Performance profiles** and an optional Wi-Fi helper that pauses Windows background Wi-Fi scans while the game runs.
+- **Friends**: add friends by Minecraft username, chat, and see who is online and what they're playing.
+- **Servers**: host a Paper server on your PC with a dashboard, console and files. Friends join on your Wi-Fi, from anywhere with a Vanta join code, or through playit.gg like a normal server.
+- **Bedrock Edition**: launches the official Minecraft for Windows, with a Right Shift HUD overlay (FPS, CPS, keystrokes, ping and more) and an optional performance boost. Bedrock itself is never modified.
+- **Customisable**: themes, accent and card colours, interface size, Home card backgrounds (including your own picture), English and German.
+- **Performance modes** (Competitive, High FPS, Balanced) and an optional Wi-Fi helper that pauses Windows background Wi-Fi scans while the game runs.
 
 | Mod browser | HUD editor |
 |---|---|
 | <img src="images/mod-browser.png" alt="Mod browser"> | <img src="images/hud-editor.png" alt="HUD editor"> |
 | **Skins** | **In-game wardrobe** |
 | <img src="images/skins.png" alt="Skins page"> | <img src="images/wardrobe.png" alt="Wardrobe"> |
+| **Servers** | **Bedrock** |
+| <img src="images/servers.png" alt="Servers page"> | <img src="images/bedrock.png" alt="Bedrock page"> |
+| **Home card settings** | |
+| <img src="images/home-card.png" alt="Home card settings"> | |
 
 ## Sign-in and account security
 
@@ -46,7 +65,7 @@ Vanta signs in **only** with Microsoft's official OAuth 2.0 flow:
 
 Security:
 
-- Tokens are encrypted with Windows DPAPI (`safeStorage`) and kept on the user's PC only. Nothing is sent to any server other than Microsoft's and Mojang's.
+- Tokens are encrypted with Windows DPAPI (`safeStorage`) and kept on the user's PC only. Account tokens are never sent anywhere except Microsoft and Mojang. The optional friends service only receives your Minecraft username and UUID (checked with Mojang's session server, like joining a Minecraft server), your friend list, chat messages and online status. It never receives an account token.
 - There is no offline or "cracked" mode, and no way to skip the authentication, ownership or licence checks.
 - Vanta has no telemetry, and crash logs stay on the user's PC.
 - Modpack imports are checked for path traversal and only download from allowed hosts.
@@ -62,7 +81,7 @@ Security:
 
 ## Status
 
-Version 0.1.0, in active development. Every loader is tested by booting it to the title screen: vanilla 1.21.11, Fabric 1.21.11 and 26.3, NeoForge 1.21.1 and Forge 1.20.1. Signing in will work once the Azure application is approved for the Minecraft services APIs.
+Version 0.1.0, in active development. Microsoft sign-in is approved for the Minecraft services APIs. Every loader is tested by booting it to the title screen: vanilla 1.21.11, Fabric 1.21.11 and 26.3, NeoForge 1.21.1 and Forge 1.20.1.
 
 ## Legal
 
