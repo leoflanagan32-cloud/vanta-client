@@ -405,7 +405,6 @@ const routes = {
 
   'POST /v1/settings': async (req, b, uuid) => {
     const s = user(uuid).settings
-    if (typeof b.badge === 'boolean') s.badge = b.badge
     if (typeof b.shareServer === 'boolean') s.shareServer = b.shareServer
     save()
     broadcastPresence(uuid)
@@ -506,7 +505,7 @@ const routes = {
   'POST /v1/vanta-players': async (req, b) => {
     if (limited(`vp:${ip(req)}`, 30, 60000)) throw Object.assign(new Error('Slow down'), { code: 429 })
     const ids = Array.isArray(b.uuids) ? b.uuids.filter(isUuid).slice(0, 500).map(dashed) : []
-    return { vanta: ids.filter((u) => online(u) && db.users[u]?.settings?.badge !== false) }
+    return { vanta: ids.filter((u) => online(u)) } // the logo is always shown
   }
 }
 
