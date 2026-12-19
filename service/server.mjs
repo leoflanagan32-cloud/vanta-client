@@ -28,37 +28,70 @@ const MAX_FRIENDS = 200
 
 // ---------------------------------------------------------------- storage
 
-// Storage: a Postgres database when DATABASE_URL is set (hosts with no lasting disk, e.g. Render's
-// free tier), otherwise data.json in DATA_DIR. Either way the whole state is one JSON document.
+// Storage: Postgres when DATABASE_URL is set (hosts with no lasting disk, e.g. Render's free tier),
+// otherwise data.json in DATA_DIR. Everything is kept in memory; in Postgres each player, chat
+// and session is its own row and only rows that changed are written, so saving stays cheap
+// however many players there are.
 const DATABASE_URL = process.env.DATABASE_URL
 const FILE = join(DATA_DIR, 'data.json')
 let pg
 /** @type {{ users: Record<string, any>, sessions: Record<string, {uuid: string, exp: number}>, chats: Record<string, any[]> }} */
 let db = { users: {}, sessions: {}, chats: {} }
+const dirty = { users: new Set(), chats: new Set(), sessions: new Set(), gone: new Set() }
 if (DATABASE_URL) {
   const { default: pgLib } = await import('pg')
-  pg = new pgLib.Pool({ connectionString: DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 3 })
-  await pg.query('CREATE TABLE IF NOT EXISTS vanta_state (id int PRIMARY KEY, data jsonb NOT NULL, updated timestamptz NOT NULL DEFAULT now())')
-  const r = await pg.query('SELECT data FROM vanta_state WHERE id = 1')
-  if (r.rows[0]) db = r.rows[0].data
+  pg = new pgLib.Pool({ connectionString: DATABASE_URL, ssl: /localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false }, max: 3, idleTimeoutMillis: 30000 })
+  await pg.query(`CREATE TABLE IF NOT EXISTS vanta_users (uuid text PRIMARY KEY, data jsonb NOT NULL);
+    CREATE TABLE IF NOT EXISTS vanta_chats (k text PRIMARY KEY, data jsonb NOT NULL);
+    CREATE TABLE IF NOT EXISTS vanta_sessions (h text PRIMARY KEY, data jsonb NOT NULL)`)
+  for (const r of (await pg.query('SELECT uuid, data FROM vanta_users')).rows) db.users[r.uuid] = r.data
+  for (const r of (await pg.query('SELECT k, data FROM vanta_chats')).rows) db.chats[r.k] = r.data
+  for (const r of (await pg.query('SELECT h, data FROM vanta_sessions')).rows) db.sessions[r.h] = r.data
+  // move over data saved by the earlier one-document format
+  const old = await pg.query('SELECT data FROM vanta_state WHERE id = 1').catch(() => ({ rows: [] }))
+  if (old.rows[0]?.data && !Object.keys(db.users).length) {
+    db = old.rows[0].data
+    for (const k of Object.keys(db.users)) dirty.users.add(k)
+    for (const k of Object.keys(db.chats)) dirty.chats.add(k)
+    for (const k of Object.keys(db.sessions)) dirty.sessions.add(k)
+  }
+  console.log(`loaded ${Object.keys(db.users).length} players from the database`)
 } else {
   mkdirSync(DATA_DIR, { recursive: true })
   if (existsSync(FILE)) db = JSON.parse(readFileSync(FILE, 'utf8'))
 }
 let saveTimer
 let saving = Promise.resolve()
+const pick = (set, from) => {
+  const o = {}
+  for (const k of set) if (from[k] !== undefined) o[k] = from[k]
+  set.clear()
+  return JSON.stringify(o)
+}
 function save() {
-  clearTimeout(saveTimer)
+  if (saveTimer) return
   saveTimer = setTimeout(() => {
-    const json = JSON.stringify(db)
-    if (pg) {
-      saving = saving.then(() => pg.query('INSERT INTO vanta_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated = now()', [json]))
-        .catch((e) => console.error('save failed:', e.message))
-    } else {
-      writeFileSync(FILE + '.tmp', json)
+    saveTimer = undefined
+    if (!pg) {
+      for (const set of Object.values(dirty)) set.clear()
+      writeFileSync(FILE + '.tmp', JSON.stringify(db))
       renameSync(FILE + '.tmp', FILE)
+      return
     }
-  }, 800)
+    const users = pick(dirty.users, db.users)
+    const chats = pick(dirty.chats, db.chats)
+    const sessions = pick(dirty.sessions, db.sessions)
+    const gone = [...dirty.gone]
+    dirty.gone.clear()
+    saving = saving
+      .then(async () => {
+        if (users !== '{}') await pg.query('INSERT INTO vanta_users (uuid, data) SELECT key, value FROM jsonb_each($1::jsonb) ON CONFLICT (uuid) DO UPDATE SET data = EXCLUDED.data', [users])
+        if (chats !== '{}') await pg.query('INSERT INTO vanta_chats (k, data) SELECT key, value FROM jsonb_each($1::jsonb) ON CONFLICT (k) DO UPDATE SET data = EXCLUDED.data', [chats])
+        if (sessions !== '{}') await pg.query('INSERT INTO vanta_sessions (h, data) SELECT key, value FROM jsonb_each($1::jsonb) ON CONFLICT (h) DO UPDATE SET data = EXCLUDED.data', [sessions])
+        if (gone.length) await pg.query('DELETE FROM vanta_sessions WHERE h = ANY($1)', [gone])
+      })
+      .catch((e) => console.error('save failed:', e.message))
+  }, 1000)
 }
 
 const hash = (s) => createHash('sha256').update(s).digest('hex')
@@ -67,6 +100,7 @@ const isUuid = (u) => typeof u === 'string' && /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a
 const chatKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
 
 function user(uuid) {
+  dirty.users.add(uuid)
   return (db.users[uuid] ??= { uuid, name: '', skinUrl: undefined, friends: [], incoming: [], outgoing: [], unread: {}, settings: { badge: true, shareServer: true }, lastSeen: 0 })
 }
 
@@ -177,7 +211,12 @@ setInterval(() => {
 setInterval(() => {
   const now = Date.now()
   for (const [k, l] of limits) if (now - l.start > 600000) limits.delete(k)
-  for (const [t, s] of Object.entries(db.sessions)) if (s.exp < now) delete db.sessions[t]
+  for (const [t, s] of Object.entries(db.sessions))
+    if (s.exp < now) {
+      delete db.sessions[t]
+      dirty.gone.add(t)
+    }
+  if (dirty.gone.size) save()
 }, 600000).unref()
 
 function json(res, code, body) {
@@ -216,6 +255,7 @@ function ip(req) {
 function newSession(uuid) {
   const token = randomBytes(32).toString('base64url')
   db.sessions[hash(token)] = { uuid, exp: Date.now() + SESSION_DAYS * 864e5 }
+  dirty.sessions.add(hash(token))
   save()
   return token
 }
@@ -227,6 +267,8 @@ const challenges = new Map()
 
 const routes = {
   'GET /health': async () => ({ ok: true }),
+  // shows the caller only their own connection details (to check which proxy header is trustworthy)
+  'GET /v1/whoami': async (req) => ({ xff: req.headers['x-forwarded-for'] ?? null, cf: req.headers['cf-connecting-ip'] ?? null, tci: req.headers['true-client-ip'] ?? null, xri: req.headers['x-real-ip'] ?? null, remote: req.socket.remoteAddress ?? null, used: ip(req) }),
   // ---- peer-to-peer hosting: a join code points at a Vanta player hosting a server on their PC.
   // The service only passes the WebRTC handshake between the two Vantas; game traffic goes
   // directly between the players' PCs.
@@ -431,6 +473,7 @@ const routes = {
     const msg = { id: randomBytes(8).toString('hex'), from: uuid, to, text, at: Date.now() }
     const key = chatKey(uuid, to)
     const list = (db.chats[key] ??= [])
+    dirty.chats.add(key)
     list.push(msg)
     if (list.length > MAX_HISTORY) list.splice(0, list.length - MAX_HISTORY)
     const them = user(to)
@@ -479,7 +522,7 @@ function accept(uuid, other) {
   return { status: 'friends' }
 }
 
-const PUBLIC = new Set(['GET /health', 'GET /v1/portcheck', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
+const PUBLIC = new Set(['GET /health', 'GET /v1/whoami', 'GET /v1/portcheck', 'POST /v1/auth/challenge', 'POST /v1/auth/verify', 'POST /v1/auth/dev', 'POST /v1/vanta-players'])
 
 export const server = createServer(async (req, res) => {
   const path = (req.url ?? '/').split('?')[0]
